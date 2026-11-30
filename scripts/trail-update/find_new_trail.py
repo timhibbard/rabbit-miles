@@ -43,16 +43,40 @@ def densify(line, step=10):
     return pts + [tuple(line[-1][:2])]
 
 
-class Grid:
-    def __init__(self, pts):
+def point_segment_m(p, a, b):
+    """Distance in metres from point p to segment a-b, all (lon, lat).
+
+    Local equirectangular projection around p: accurate at these (sub-km) scales.
+    """
+    k = math.cos(math.radians(p[1]))
+    ax, ay = (a[0] - p[0]) * k, a[1] - p[1]
+    bx, by = (b[0] - p[0]) * k, b[1] - p[1]
+    dx, dy = bx - ax, by - ay
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 == 0 else max(0.0, min(1.0, -(ax * dx + ay * dy) / L2))
+    return 6371000 * math.radians(math.hypot(ax + t * dx, ay + t * dy))
+
+
+class SegmentGrid:
+    """Nearest distance to a set of polylines, measured to segments, not vertices.
+
+    Comparing against sampled vertices overstates the distance between two
+    parallel lines (up to half the sample spacing), so a redraw inside the
+    matcher's tolerance could look like new or removed trail.
+    """
+
+    def __init__(self, polylines):
         self.cells = defaultdict(list)
-        for p in pts:
-            self.cells[(int(p[0] // CELL), int(p[1] // CELL))].append(p)
+        for line in polylines:
+            pts = densify(line)  # keeps every segment under ~20 m, far below CELL
+            for a, b in zip(pts, pts[1:]):
+                for key in {(int(a[0] // CELL), int(a[1] // CELL)), (int(b[0] // CELL), int(b[1] // CELL))}:
+                    self.cells[key].append((a, b))
 
     def nearest(self, p):
         cx, cy = int(p[0] // CELL), int(p[1] // CELL)
-        return min((dist_m(p, q) for dx in (-1, 0, 1) for dy in (-1, 0, 1)
-                    for q in self.cells.get((cx + dx, cy + dy), ())), default=1e9)
+        return min((point_segment_m(p, a, b) for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                    for a, b in self.cells.get((cx + dx, cy + dy), ())), default=1e9)
 
 
 def length_mi(line):
@@ -61,7 +85,7 @@ def length_mi(line):
 
 def main(old_main, old_spurs, new_main, new_spurs, out):
     old = lines(old_main) + lines(old_spurs)
-    old_grid = Grid([p for l in old for p in densify(l)])
+    old_grid = SegmentGrid(old)
 
     runs = []
     for kind, path in (("main", new_main), ("spur", new_spurs)):
@@ -86,7 +110,7 @@ def main(old_main, old_spurs, new_main, new_spurs, out):
     if not feats:
         print("No new trail (only redrawn or removed segments). Check removals before publishing.")
 
-    new_grid = Grid([p for path in (new_main, new_spurs) for l in lines(path) for p in densify(l)])
+    new_grid = SegmentGrid([l for path in (new_main, new_spurs) for l in lines(path)])
     gone = 0.0
     for line in old:
         pts = densify(line)

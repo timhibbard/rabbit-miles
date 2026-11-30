@@ -230,14 +230,27 @@ def recompute_buckets(exec_sql, rows, baseline_path):
         done.add(key)
         error = None
         for _ in range(3):
+            # leaderboard_agg swallows some SQL errors: is_opted_in() returns
+            # False on a failed SELECT, which makes recompute_for_activity
+            # return True without touching any bucket. Record every error the
+            # callback raises so those still count as a failed attempt.
+            sql_errors = []
+
+            def tracked_sql(sql, parameters=None):
+                try:
+                    return exec_sql(sql, parameters)
+                except Exception as e:
+                    sql_errors.append(str(e))
+                    raise
+
             try:
-                # Returns False when a bucket's SQL failed (it catches those itself).
-                if leaderboard_agg.recompute_for_activity(
-                        exec_sql, g["athlete_id"], g["start_date_local"],
-                        user_timezone=g["user_timezone"], activity_timezone=g["activity_timezone"]):
+                ok = leaderboard_agg.recompute_for_activity(
+                    tracked_sql, g["athlete_id"], g["start_date_local"],
+                    user_timezone=g["user_timezone"], activity_timezone=g["activity_timezone"])
+                if ok and not sql_errors:
                     error = None
                     break
-                error = "recompute_for_activity returned False"
+                error = sql_errors[0] if sql_errors else "recompute_for_activity returned False"
             except Exception as e:  # transient Data API errors
                 error = str(e)
         if error:
