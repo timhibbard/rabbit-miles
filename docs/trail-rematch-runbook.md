@@ -99,7 +99,12 @@ Some stored routes are Strava's coarse summary polyline. The script lists
 new stretch (within 30 m of it) for at least 100 m, but that the new trail
 credits with less than 80% of that distance and at least 0.1 mi less. That
 includes routes that gain nothing and routes that gain only part of what they
-rode. Only those are worth a Strava call. For each one, fetch the detailed
+rode. It also lists routes along a new stretch whose **stored** trail miles
+are at least 0.1 mi above what the stored route scores on the old trail. That
+value was kept from a better route (keep-only-higher), and since only the
+increase over it is written, the head start uses up part of the new trail's
+credit. Take the list from the dry run or the `--apply` run: once an activity
+holds its new score it no longer shows. Only these are worth a Strava call. For each one, fetch the detailed
 route (one Strava read call; it replaces the stored
 polyline and leaves trail miles alone):
 

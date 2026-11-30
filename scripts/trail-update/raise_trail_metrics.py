@@ -187,17 +187,29 @@ def main():
             if corridor >= MIN_CORRIDOR_M:
                 d_old, _ = calculate_trail_intersection(pts, old_trail, TRAIL_TOLERANCE_METERS)
                 credited = d - d_old
+                reason = None
                 if credited < CREDIT_SHARE * corridor and corridor - credited >= MIN_SHORTFALL_M:
-                    detail_candidates.append((aid, ath, sid, (d - d_old) / 1609.34, corridor / 1609.34))
+                    reason = (f"{corridor / 1609.34:.2f} mi along new trail, "
+                              f"new trail credits {credited / 1609.34:.2f} mi")
+                # A stored value above what this route scores on the old trail
+                # was kept from a better route (keep-only-higher restores). The
+                # increase written is d - cur, so that head start eats into the
+                # new trail's credit; a detailed route would recover it. Skip
+                # rows already credited with this score (cur == d), e.g. after
+                # --apply or a match against the new data.
+                elif cur - d_old >= MIN_SHORTFALL_M and abs(d - cur) >= MIN_GAIN_M:
+                    reason = (f"stored {cur / 1609.34:.2f} mi is {(cur - d_old) / 1609.34:.2f} mi above "
+                              f"this route's old-trail score; credited {max(0.0, d - cur) / 1609.34:.2f} "
+                              f"of {credited / 1609.34:.2f} mi new trail")
+                if reason:
+                    detail_candidates.append((aid, ath, sid, reason))
 
     print(f"scanned {scanned} activities since {args.since}; {len(gains)} gain "
           f"{sum(g['new_dist'] - g['old_dist'] for g in gains) / 1609.34:.2f} mi "
           f"across {len({g['athlete_id'] for g in gains})} athletes")
-    print(f"Strava detail candidates (credited < {CREDIT_SHARE:.0%} of the new trail they ran along): "
-          f"{len(detail_candidates)}")
-    for aid, ath, sid, got, along in detail_candidates:
-        print(f"  id {aid}: athlete_id {ath}, strava_activity_id {sid}: "
-              f"{along:.2f} mi along new trail, new trail credits {got:.2f} mi")
+    print(f"Strava detail candidates: {len(detail_candidates)}")
+    for aid, ath, sid, reason in detail_candidates:
+        print(f"  id {aid}: athlete_id {ath}, strava_activity_id {sid}: {reason}")
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     path = os.path.join(args.out, f"baseline-{stamp}{'' if args.apply else '-dryrun'}.csv")
