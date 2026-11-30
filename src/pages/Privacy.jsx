@@ -132,8 +132,9 @@ function Privacy() {
                 </a>{' '}
                 to understand how the site is used, such as which pages are visited and which features are
                 used. It sets its own cookies and collects usage data like pages viewed, browser and device
-                type, and approximate location. We don&apos;t send your GPS tracks, activity details or Strava
-                profile to Google Analytics, and we don&apos;t use advertising cookies. You can opt out with
+                type, and approximate location. Page addresses are recorded without activity numbers or other
+                identifiers from the URL. We don&apos;t send your GPS tracks, activity data or Strava profile to
+                Google Analytics, and we don&apos;t use advertising cookies. You can opt out with
                 Google&apos;s{' '}
                 <a
                   href="https://tools.google.com/dlpage/gaoptout"

@@ -25,14 +25,50 @@ export const initGA = () => {
   console.log('GA4 initialized:', MEASUREMENT_ID);
 };
 
+// What GA may see of a URL: the path only, with identifiers replaced. Query
+// strings and hashes are dropped (the OAuth callback carries Strava's `code`
+// and `state` there), and /activity/<id> becomes /activity/:id.
+export const sanitizePath = (path) => {
+  const pathname = String(path || '/').split(/[?#]/)[0] || '/';
+  return pathname.replace(/^\/activity\/[^/]+/, '/activity/:id');
+};
+
+// A referrer without its query string or hash; same-site referrers also get
+// their path sanitized.
+const sanitizeReferrer = (referrer) => {
+  if (!referrer) return '';
+  try {
+    const url = new URL(referrer);
+    return url.origin === window.location.origin
+      ? url.origin + sanitizePath(url.pathname)
+      : url.origin + url.pathname;
+  } catch {
+    return '';
+  }
+};
+
+let lastPageLocation = null;
+
 // Track page views
 export const trackPageView = (path, title) => {
   if (!MEASUREMENT_ID || !IS_PRODUCTION) return;
 
+  const page = sanitizePath(path);
+  const pageLocation = window.location.origin + page;
+  // gtag attaches page_location and page_referrer (by default the full
+  // current and previous URLs, query strings included) to every hit, so set
+  // sanitized values for this page and every event sent from it.
+  const pageReferrer = lastPageLocation ?? sanitizeReferrer(document.referrer);
+  lastPageLocation = pageLocation;
+  ReactGA.set({ page_location: pageLocation, page_path: page, page_referrer: pageReferrer });
+  // gtag ignores a `set` page_referrer on page views and substitutes the
+  // previous raw URL, so pass both values on the event itself as well.
   ReactGA.send({
     hitType: 'pageview',
-    page: path,
+    page,
     title: title,
+    page_location: pageLocation,
+    page_referrer: pageReferrer,
   });
 };
 
