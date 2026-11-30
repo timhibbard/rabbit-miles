@@ -23,10 +23,23 @@ function About() {
   };
 
   const supportInfo = {
-    betaApp: {
-      title: "On Pace For Beta",
-      url: "https://testflight.apple.com/join/ZnYvs7We"
-    },
+    apps: [
+      {
+        title: "On Pace For",
+        description: "See where your steps, exercise minutes and activity rings will land by the end of the day, week, month or year. For iPhone and Apple Watch.",
+        url: "https://apps.apple.com/us/app/on-pace-for/id6773984353"
+      },
+      {
+        title: "Cold or Allergy",
+        description: "Log how you feel alongside pollen, mold and air quality, and find out whether it's a cold or allergies.",
+        url: "https://apps.apple.com/us/app/cold-or-allergy/id6838513617"
+      },
+      {
+        title: "Hour Line",
+        description: "A compass that points to the nearest time zone borders and tells you how far away each one is.",
+        url: "https://apps.apple.com/us/app/hour-line-zone-compass/id6838770437"
+      }
+    ],
     creator: {
       name: "Tim Hibbard",
       stravaUrl: "https://www.strava.com/athletes/3519964"
@@ -130,7 +143,7 @@ function About() {
                   RabbitMiles is a free passion project built for the running community, with no ads
                   and no paywall. Running it does cost money: the biggest bill is the Strava
                   subscription that API access requires, plus hosting, servers and the domain name.
-                  If you find it useful, here&apos;s how you can help:
+                  If you find it useful, here&apos;s how you can help, including trying my other apps:
                 </p>
                 <div className="bg-gray-50 rounded-lg p-6 space-y-4">
                   <div className="flex items-start">
@@ -157,32 +170,35 @@ function About() {
                       </BuyMeACoffeeLink>
                     </div>
                   </div>
-                  <div className="flex items-start">
-                    <div className="flex-shrink-0">
-                      <svg className="h-6 w-6 text-orange-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"></path>
-                      </svg>
-                    </div>
-                    <div className="ml-4">
-                      <h3 className="text-lg font-medium text-gray-900">
-                        {supportInfo.betaApp.title}
-                      </h3>
-                      <p className="mt-1 text-gray-600">
-                        Another running app currently in beta testing
-                      </p>
-                      <a 
-                        href={supportInfo.betaApp.url}
-                        target="_blank" 
-                        rel="noopener noreferrer"
-                        className="mt-2 inline-flex items-center text-orange-600 hover:text-orange-700 font-medium"
-                      >
-                        Join the beta
-                        <svg className="ml-1 h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7"></path>
+                  {supportInfo.apps.map((app) => (
+                    <div key={app.url} className="flex items-start">
+                      <div className="flex-shrink-0">
+                        <svg className="h-6 w-6 text-orange-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"></path>
                         </svg>
-                      </a>
+                      </div>
+                      <div className="ml-4">
+                        <h3 className="text-lg font-medium text-gray-900">
+                          {app.title}
+                        </h3>
+                        <p className="mt-1 text-gray-600">
+                          {app.description}
+                        </p>
+                        <a
+                          href={app.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`Get ${app.title} on the App Store`}
+                          className="mt-2 inline-flex items-center text-orange-600 hover:text-orange-700 font-medium"
+                        >
+                          Get it on the App Store
+                          <svg className="ml-1 h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7"></path>
+                          </svg>
+                        </a>
+                      </div>
                     </div>
-                  </div>
+                  ))}
                   <div className="flex items-start">
                     <div className="flex-shrink-0">
                       <svg className="h-6 w-6 text-orange-600" fill="currentColor" viewBox="0 0 24 24">
