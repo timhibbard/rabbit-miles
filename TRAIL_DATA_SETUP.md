@@ -263,7 +263,7 @@ aws lambda invoke \
 
 **After updating:** new activities are matched against the new data right
 away, but existing activities keep their old trail miles until re-matched. To
-re-score them, follow [`docs/trail-rematch-runbook.md`](docs/trail-rematch-runbook.md).
+re-score them, follow [`docs/trail-rematch-runbook.md`](docs/trail-rematch-runbook.md) (start with its "New trail only" section).
 
 ### Monitoring
 
