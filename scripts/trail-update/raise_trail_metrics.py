@@ -214,23 +214,27 @@ def main():
     # They still gain, so re-running --apply picks them up. Bucket recomputes
     # for already-raised activities are replayed from the baseline CSV above
     # with --recompute-from (a re-run scan would skip those activities).
-    updated, update_error, not_raised = [], None, 0
+    updated, update_error, not_raised, uncertain = [], None, 0, []
     for i, g in enumerate(gains):
         try:
             n = exec_sql(UPDATE_SQL, [{"name": "d", "value": {"doubleValue": float(g["new_dist"])}},
                                       {"name": "t", "value": {"longValue": g["new_time"]}},
                                       {"name": "id", "value": {"longValue": g["id"]}}])["numberOfRecordsUpdated"]
         except Exception as e:
+            # The UPDATE may have committed with only the response lost (e.g.
+            # a timeout). Recompute its buckets anyway: that's idempotent, and
+            # if it did commit, a re-run would skip it as no longer gaining.
             update_error = f"UPDATE failed at activity {g['id']}: {e}"
             not_raised = len(gains) - i
+            uncertain = [g]
             break
         if n == 1:
             updated.append(g)
     print(f"updated {len(updated)}; skipped {len(gains) - not_raised - len(updated)} (already at or above)")
-    rc = recompute_buckets(exec_sql, updated, path)
+    rc = recompute_buckets(exec_sql, updated + uncertain, path)
     if update_error:
         print(update_error)
-        print(f"NOT DONE: {not_raised} activities were not raised. "
+        print(f"NOT DONE: up to {not_raised} activities were not raised. "
               "Re-run this command with --apply to raise them.")
         sys.exit(1)
     sys.exit(rc)

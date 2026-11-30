@@ -74,9 +74,11 @@ safe; a second dry run should report 0.
 If `--apply` exits nonzero, read the last lines. Each failure needs its own fix,
 and both can happen in one run:
 
-- **`NOT DONE: N activities were not raised`**: an `UPDATE` failed and the
-  activities after it kept their old values. They still gain, so **re-run the
-  same `--apply` command** to raise them.
+- **`NOT DONE: up to N activities were not raised`**: an `UPDATE` failed and
+  the activities after it kept their old values. They still gain, so **re-run
+  the same `--apply` command** to raise them. The failed `UPDATE` may have
+  committed with only its response lost, so the script recomputes that
+  activity's buckets either way; a re-run won't need to.
 - **`REPAIR NEEDED: re-run with --recompute-from ...`**: a leaderboard bucket
   recompute failed for an activity that *was* raised. Re-running the scan
   won't fix this, because that activity no longer gains and is skipped.
