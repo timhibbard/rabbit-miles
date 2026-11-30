@@ -71,21 +71,34 @@ writes only increases (`WHERE distance_on_trail < :new`, so a concurrent match
 can't be lowered), and recomputes their leaderboard buckets. Re-running it is
 safe; a second dry run should report 0.
 
-If `--apply` exits nonzero, an update or a bucket recompute failed. Re-running
-the scan won't fix that: the activities already raised no longer gain, so it
-skips them. Replay the bucket work from the baseline CSV it wrote before
-changing anything, until it exits 0:
+If `--apply` exits nonzero, read the last lines. Each failure needs its own fix,
+and both can happen in one run:
 
-```bash
-python scripts/trail-update/raise_trail_metrics.py --recompute-from $W/baseline-<stamp>.csv
-```
+- **`NOT DONE: N activities were not raised`**: an `UPDATE` failed and the
+  activities after it kept their old values. They still gain, so **re-run the
+  same `--apply` command** to raise them.
+- **`REPAIR NEEDED: re-run with --recompute-from ...`**: a leaderboard bucket
+  recompute failed for an activity that *was* raised. Re-running the scan
+  won't fix this, because that activity no longer gains and is skipped.
+  Replay the bucket work from the baseline CSV, which was written before any
+  change. It changes no activities.
+
+  ```bash
+  python scripts/trail-update/raise_trail_metrics.py --recompute-from $W/baseline-<stamp>.csv
+  ```
+
+You're done when a dry run reports 0 to gain **and** the last `--apply` or
+`--recompute-from` exited 0.
 
 ### 4. Strava detail only where it helps
 
 Some stored routes are Strava's coarse summary polyline. The script lists
-activities that go through the **middle** of a new stretch but gain nothing
-from it, as "Strava detail candidates". Only those are worth a Strava call. For
-each one, fetch the detailed route (one Strava read call; it replaces the stored
+"Strava detail candidates": activities whose recorded points run **along** a
+new stretch (within 30 m of it) for at least 100 m, but that the new trail
+credits with less than 80% of that distance and at least 0.1 mi less. That
+includes routes that gain nothing and routes that gain only part of what they
+rode. Only those are worth a Strava call. For each one, fetch the detailed
+route (one Strava read call; it replaces the stored
 polyline and leaves trail miles alone):
 
 ```bash

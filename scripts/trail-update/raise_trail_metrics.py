@@ -6,10 +6,11 @@ new trail data. Only ever *increases* distance_on_trail: the UPDATE is
 conditional, so a concurrent match can't be overwritten with a lower value.
 Then recomputes the affected leaderboard buckets. No Strava calls.
 
-Also lists activities that pass through the middle of a new stretch but don't
-gain: their stored route may be a coarse summary polyline. See
-docs/trail-rematch-runbook.md ("New trail only") for refreshing those from
-Strava.
+Also lists "Strava detail candidates": activities whose recorded points run
+along a new stretch for at least 100 m but that the new trail credits with
+clearly less (under 80%, and 0.1 mi short). Their stored route is probably a
+coarse summary polyline. See docs/trail-rematch-runbook.md ("New trail only")
+for refreshing those from Strava.
 
 Dry run by default. Writes a baseline CSV (contains athlete data: keep it out
 of the repo) to --out before changing anything.
@@ -38,9 +39,11 @@ from lambda_function import (decode_polyline, calculate_trail_intersection,  # n
 import leaderboard_agg  # noqa: E402
 
 NEAR_M = 200        # generous, so coarse summary routes are still considered
-INTERIOR_M = 60     # "passes through the middle of a stretch"
-END_TRIM_M = 100    # ignore this much at each stretch end (junctions with old trail)
 MIN_GAIN_M = 1.0
+MIN_CORRIDOR_M = 100  # route length along a new stretch before it's worth a Strava call
+CORRIDOR_POINT_M = 30  # a recorded point "on" a new stretch (matcher tolerance plus GPS slack)
+CREDIT_SHARE = 0.8     # flag a route credited with less than this share of what it ran along new trail
+MIN_SHORTFALL_M = 160  # ...and short by at least this much (0.1 mi), so a call is worth it
 CELL = 0.002
 
 SELECT_SQL = """
@@ -142,13 +145,6 @@ def main():
     old_trail = load_trail(args.old_main, args.old_spurs)
     stretches = [f["geometry"]["coordinates"] for f in json.load(open(args.stretches))["features"]]
     near_grid = Grid([tuple(p) for s in stretches for p in s])
-    interior = []
-    for s in stretches:
-        along = [0.0]
-        for a, b in zip(s, s[1:]):
-            along.append(along[-1] + dist_m(a, b))
-        interior += [tuple(p) for p, d in zip(s, along) if END_TRIM_M < d < along[-1] - END_TRIM_M]
-    interior_grid = Grid(interior)
 
     gains, detail_candidates, scanned, last = [], [], 0, 0
     while True:
@@ -174,19 +170,34 @@ def main():
                 gains.append(dict(id=aid, athlete_id=ath, start_date_local=sdl,
                                   activity_timezone=atz, user_timezone=utz,
                                   old_dist=cur, new_dist=d, new_time=int((mt or 0) * ratio)))
-            elif interior_grid.nearest(lonlat) <= INTERIOR_M:
-                # Goes through a new stretch, yet the new trail adds nothing to
-                # this route's score: the stored polyline is probably too coarse.
+            # Strava detail candidate: the route's recorded points follow a
+            # new stretch for some distance, but the new trail
+            # credits it with clearly less than that. That's what a coarse
+            # summary polyline does: its points lie on the path actually taken,
+            # but the straight segments between them cut corners. Requiring both
+            # ends of a segment on the trail excludes a detailed route on a road
+            # running beside it. Covers routes that gain nothing and routes that
+            # gain only part.
+            route = lonlat[:len(pts)]
+            # A route that only passes a junction with old trail can't run
+            # MIN_CORRIDOR_M along the stretch, so no end trimming is needed.
+            on_new = [near_grid.nearest([p]) <= CORRIDOR_POINT_M for p in route]
+            corridor = sum(dist_m(a, b) for (a, b), ok_a, ok_b in zip(zip(route, route[1:]), on_new, on_new[1:])
+                           if ok_a and ok_b)
+            if corridor >= MIN_CORRIDOR_M:
                 d_old, _ = calculate_trail_intersection(pts, old_trail, TRAIL_TOLERANCE_METERS)
-                if d - d_old < MIN_GAIN_M:
-                    detail_candidates.append((aid, ath, sid))
+                credited = d - d_old
+                if credited < CREDIT_SHARE * corridor and corridor - credited >= MIN_SHORTFALL_M:
+                    detail_candidates.append((aid, ath, sid, (d - d_old) / 1609.34, corridor / 1609.34))
 
     print(f"scanned {scanned} activities since {args.since}; {len(gains)} gain "
           f"{sum(g['new_dist'] - g['old_dist'] for g in gains) / 1609.34:.2f} mi "
           f"across {len({g['athlete_id'] for g in gains})} athletes")
-    print(f"through a new stretch but no gain (Strava detail candidates): {len(detail_candidates)}")
-    for aid, ath, sid in detail_candidates:
-        print(f"  id {aid}: athlete_id {ath}, strava_activity_id {sid}")
+    print(f"Strava detail candidates (credited < {CREDIT_SHARE:.0%} of the new trail they ran along): "
+          f"{len(detail_candidates)}")
+    for aid, ath, sid, got, along in detail_candidates:
+        print(f"  id {aid}: athlete_id {ath}, strava_activity_id {sid}: "
+              f"{along:.2f} mi along new trail, new trail credits {got:.2f} mi")
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     path = os.path.join(args.out, f"baseline-{stamp}{'' if args.apply else '-dryrun'}.csv")
@@ -199,25 +210,30 @@ def main():
         print("dry run: nothing written (pass --apply)")
         return
 
-    # The baseline CSV above is the record of pending bucket work: if anything
-    # below fails, --recompute-from replays it (re-running the full scan would
-    # skip activities whose distance was already raised).
-    updated, update_error = [], None
-    for g in gains:
+    # Recovery: if an UPDATE fails, the activities after it are not raised.
+    # They still gain, so re-running --apply picks them up. Bucket recomputes
+    # for already-raised activities are replayed from the baseline CSV above
+    # with --recompute-from (a re-run scan would skip those activities).
+    updated, update_error, not_raised = [], None, 0
+    for i, g in enumerate(gains):
         try:
             n = exec_sql(UPDATE_SQL, [{"name": "d", "value": {"doubleValue": float(g["new_dist"])}},
                                       {"name": "t", "value": {"longValue": g["new_time"]}},
                                       {"name": "id", "value": {"longValue": g["id"]}}])["numberOfRecordsUpdated"]
         except Exception as e:
             update_error = f"UPDATE failed at activity {g['id']}: {e}"
+            not_raised = len(gains) - i
             break
         if n == 1:
             updated.append(g)
-    print(f"updated {len(updated)}; skipped {len(gains) - len(updated)}")
+    print(f"updated {len(updated)}; skipped {len(gains) - not_raised - len(updated)} (already at or above)")
+    rc = recompute_buckets(exec_sql, updated, path)
     if update_error:
         print(update_error)
-    rc = recompute_buckets(exec_sql, updated, path)
-    sys.exit(1 if update_error else rc)
+        print(f"NOT DONE: {not_raised} activities were not raised. "
+              "Re-run this command with --apply to raise them.")
+        sys.exit(1)
+    sys.exit(rc)
 
 
 def recompute_buckets(exec_sql, rows, baseline_path):
