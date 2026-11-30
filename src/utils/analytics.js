@@ -84,6 +84,11 @@ export const trackEvent = (category, action, label = null, value = null) => {
   if (label) eventParams.label = label;
   if (value !== null) eventParams.value = value;
 
+  // Attribute the event to the page it happened on. A page's mount effect
+  // (e.g. trackStaticPageView) runs before the router-level trackPageView, so
+  // the sanitized location set there would still be the previous page's.
+  const page = sanitizePath(window.location.pathname);
+  ReactGA.set({ page_location: window.location.origin + page, page_path: page });
   ReactGA.event(eventParams);
 };
 
