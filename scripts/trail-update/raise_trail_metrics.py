@@ -145,6 +145,10 @@ def main():
             scanned += 1
             pts = decode_polyline(poly)
             lonlat = [(p[1], p[0]) for p in pts]
+            # The matcher scores segment midpoints, so check those too: on a
+            # sparse route a midpoint can be on new trail while both ends of
+            # its segment are far from it.
+            lonlat += [((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) for a, b in zip(lonlat, lonlat[1:])]
             if len(pts) < 2 or near_grid.nearest(lonlat) > NEAR_M:
                 continue
             d, ratio = calculate_trail_intersection(pts, trail, TRAIL_TOLERANCE_METERS)
@@ -193,15 +197,20 @@ def main():
         if key in done or not g["start_date_local"]:
             continue
         done.add(key)
-        for attempt in range(3):
+        error = None
+        for _ in range(3):
             try:
-                leaderboard_agg.recompute_for_activity(
-                    exec_sql, g["athlete_id"], g["start_date_local"],
-                    user_timezone=g["user_timezone"], activity_timezone=g["activity_timezone"])
-                break
+                # Returns False when a bucket's SQL failed (it catches those itself).
+                if leaderboard_agg.recompute_for_activity(
+                        exec_sql, g["athlete_id"], g["start_date_local"],
+                        user_timezone=g["user_timezone"], activity_timezone=g["activity_timezone"]):
+                    error = None
+                    break
+                error = "recompute_for_activity returned False"
             except Exception as e:  # transient Data API errors
-                if attempt == 2:
-                    failed.append((g["id"], str(e)))
+                error = str(e)
+        if error:
+            failed.append((g["id"], error))
     print(f"leaderboard buckets recomputed for {len(done) - len(failed)} athlete-days; failed {failed}")
 
 
