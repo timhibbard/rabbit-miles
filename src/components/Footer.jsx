@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import BuyMeACoffeeLink from './BuyMeACoffeeLink';
 
 function Footer() {
   return (
@@ -62,6 +63,14 @@ function Footer() {
                 >
                   Source Code
                 </a>
+              </li>
+              <li>
+                <BuyMeACoffeeLink
+                  placement="footer"
+                  className="hover:text-white focus:outline-none focus:underline"
+                >
+                  Buy me a coffee
+                </BuyMeACoffeeLink>
               </li>
             </ul>
           </div>

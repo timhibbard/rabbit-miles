@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import analytics from '../utils/analytics';
+import BuyMeACoffeeLink from '../components/BuyMeACoffeeLink';
 
 function About() {
   useEffect(() => {
@@ -126,10 +127,36 @@ function About() {
               </h2>
               <div className="space-y-4">
                 <p className="leading-relaxed">
-                  RabbitMiles is a passion project built for the running community. 
-                  If you find it useful and want to support more projects like this, check out:
+                  RabbitMiles is a free passion project built for the running community, with no ads
+                  and no paywall. Running it does cost money: the biggest bill is the Strava
+                  subscription that API access requires, plus hosting, servers and the domain name.
+                  If you find it useful, here&apos;s how you can help:
                 </p>
                 <div className="bg-gray-50 rounded-lg p-6 space-y-4">
+                  <div className="flex items-start">
+                    <div className="flex-shrink-0">
+                      <svg className="h-6 w-6 text-orange-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 8h12v6a5 5 0 01-5 5H9a5 5 0 01-5-5V8zm12 2h1.5a2.5 2.5 0 010 5H16M7 2v3m4-3v3"></path>
+                      </svg>
+                    </div>
+                    <div className="ml-4">
+                      <h3 className="text-lg font-medium text-gray-900">
+                        Buy Me a Coffee
+                      </h3>
+                      <p className="mt-1 text-gray-600">
+                        Leave a tip to help cover the Strava subscription and hosting
+                      </p>
+                      <BuyMeACoffeeLink
+                        placement="about"
+                        className="mt-2 inline-flex items-center text-orange-600 hover:text-orange-700 font-medium"
+                      >
+                        Leave a tip
+                        <svg className="ml-1 h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7"></path>
+                        </svg>
+                      </BuyMeACoffeeLink>
+                    </div>
+                  </div>
                   <div className="flex items-start">
                     <div className="flex-shrink-0">
                       <svg className="h-6 w-6 text-orange-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">

@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { fetchMe, fetchActivities, refreshActivities, fetchPeriodSummary } from '../utils/api';
 import debug from '../utils/debug';
 import analytics from '../utils/analytics';
+import BuyMeACoffeeLink from '../components/BuyMeACoffeeLink';
 
 // Constants
 const METERS_TO_MILES = 1609.34;
@@ -823,6 +824,17 @@ function Dashboard() {
             </button>
           </div>
         </div>
+
+        <p className="mt-8 text-center text-sm text-gray-500">
+          Enjoying RabbitMiles?{' '}
+          <BuyMeACoffeeLink
+            placement="dashboard"
+            className="text-orange-600 hover:text-orange-700 underline font-medium"
+          >
+            Buy me a coffee
+          </BuyMeACoffeeLink>
+          {' '}to help cover its Strava subscription and hosting.
+        </p>
       </div>
     </div>
   );

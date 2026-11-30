@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import analytics from '../utils/analytics';
+import BuyMeACoffeeLink from '../components/BuyMeACoffeeLink';
 
 function Privacy() {
   useEffect(() => {
@@ -14,7 +15,7 @@ function Privacy() {
           <h1 className="text-4xl font-bold text-gray-900 mb-8">Privacy Policy</h1>
           
           <div className="prose prose-lg max-w-none text-gray-700">
-            <p className="text-sm text-gray-500 mb-6">Last updated: {new Date().toLocaleDateString()}</p>
+            <p className="text-sm text-gray-500 mb-6">Last updated: November 30, 2026</p>
 
             <section className="mb-8">
               <h2 className="text-2xl font-semibold text-gray-900 mb-4">Our Commitment to Your Privacy</h2>
@@ -32,11 +33,17 @@ function Privacy() {
                 <li>Your activity data (GPS tracks, distance, time, date)</li>
                 <li>OAuth access tokens to securely access your Strava data</li>
               </ul>
+              <p className="mb-4">
+                Separately, Google Analytics collects usage data about how the site is used. See{' '}
+                <a href="#cookies-and-tracking" className="text-orange-600 hover:text-orange-700 underline">
+                  Cookies and Tracking
+                </a>.
+              </p>
             </section>
 
             <section className="mb-8">
               <h2 className="text-2xl font-semibold text-gray-900 mb-4">How We Use Your Data</h2>
-              <p className="mb-4">We use your data exclusively to:</p>
+              <p className="mb-4">We use your Strava data exclusively to:</p>
               <ul className="list-disc pl-6 mb-4 space-y-2">
                 <li>Analyze your activities against the Swamp Rabbit Trail GPS coordinates</li>
                 <li>Calculate your personal totals and projections</li>
@@ -89,13 +96,54 @@ function Privacy() {
                   Strava&apos;s Privacy Policy
                 </a>.
               </p>
+              <p className="mb-4">
+                If you leave a tip, the payment is handled by{' '}
+                <BuyMeACoffeeLink placement="privacy" className="text-orange-600 hover:text-orange-700 underline">
+                  Buy Me a Coffee
+                </BuyMeACoffeeLink>{' '}
+                and its payment providers, under{' '}
+                <a
+                  href="https://buymeacoffee.com/privacy-policy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-orange-600 hover:text-orange-700 underline"
+                >
+                  their privacy policy
+                </a>. RabbitMiles never sees your card or bank details. Buy Me a Coffee may share your name,
+                email and any message you leave with us, as the recipient of the tip. Tipping is not linked to
+                your RabbitMiles account.
+              </p>
             </section>
 
-            <section className="mb-8">
+            <section className="mb-8" id="cookies-and-tracking">
               <h2 className="text-2xl font-semibold text-gray-900 mb-4">Cookies and Tracking</h2>
               <p className="mb-4">
-                We use minimal cookies for essential functionality (maintaining your session). 
-                We do not use third-party tracking or advertising cookies.
+                We use a session cookie to keep you signed in.
+              </p>
+              <p className="mb-4">
+                We also use{' '}
+                <a
+                  href="https://policies.google.com/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-orange-600 hover:text-orange-700 underline"
+                >
+                  Google Analytics
+                </a>{' '}
+                to understand how the site is used, such as which pages are visited and which features are
+                used. It sets its own cookies and collects usage data like pages viewed, browser and device
+                type, and approximate location. We don&apos;t send your GPS tracks, activity details or Strava
+                profile to Google Analytics, and we don&apos;t use advertising cookies. You can opt out with
+                Google&apos;s{' '}
+                <a
+                  href="https://tools.google.com/dlpage/gaoptout"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-orange-600 hover:text-orange-700 underline"
+                >
+                  browser add-on
+                </a>{' '}
+                or a content blocker.
               </p>
             </section>
 

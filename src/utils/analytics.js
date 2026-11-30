@@ -98,8 +98,9 @@ export const analytics = {
     trackEvent('Support', 'page_view', 'Support Page');
   },
 
-  trackDonationClick: (platform) => {
-    trackEvent('Support', 'donation_click', platform);
+  // placement: where the link was clicked (e.g. 'about', 'footer', 'dashboard')
+  trackDonationClick: (platform, placement = null) => {
+    trackEvent('Support', 'donation_click', placement ? `${platform}:${placement}` : platform);
   },
 
   trackSupportBannerDismiss: () => {

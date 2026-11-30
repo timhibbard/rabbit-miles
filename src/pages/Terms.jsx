@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import analytics from '../utils/analytics';
+import BuyMeACoffeeLink from '../components/BuyMeACoffeeLink';
 
 function Terms() {
   useEffect(() => {
@@ -14,7 +15,7 @@ function Terms() {
           <h1 className="text-4xl font-bold text-gray-900 mb-8">Terms of Use</h1>
           
           <div className="prose prose-lg max-w-none text-gray-700">
-            <p className="text-sm text-gray-500 mb-6">Last updated: {new Date().toLocaleDateString()}</p>
+            <p className="text-sm text-gray-500 mb-6">Last updated: November 30, 2026</p>
 
             <section className="mb-8">
               <h2 className="text-2xl font-semibold text-gray-900 mb-4">Acceptance of Terms</h2>
@@ -30,6 +31,21 @@ function Terms() {
                 RabbitMiles is a free service that connects to your Strava account to track and analyze your 
                 activities on the Swamp Rabbit Trail. We provide personal statistics, projections, and optional 
                 leaderboards for the local running community.
+              </p>
+            </section>
+
+            <section className="mb-8">
+              <h2 className="text-2xl font-semibold text-gray-900 mb-4">Tips</h2>
+              <p className="mb-4">
+                RabbitMiles is free to use. If you choose to, you can leave a tip through{' '}
+                <BuyMeACoffeeLink placement="terms" className="text-orange-600 hover:text-orange-700 underline">
+                  Buy Me a Coffee
+                </BuyMeACoffeeLink>{' '}
+                to help cover running costs, such as the Strava subscription that API access requires, hosting,
+                servers and the domain name. Tips are voluntary. They don&apos;t unlock features, and they don&apos;t
+                affect leaderboards or how your miles are counted. Tips are processed by Buy Me a Coffee and its
+                payment providers under their own terms. RabbitMiles is not a charity, so tips are not
+                tax-deductible.
               </p>
             </section>
 
