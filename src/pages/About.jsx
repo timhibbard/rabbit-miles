@@ -188,10 +188,10 @@ function About() {
                           href={app.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          aria-label={`Get ${app.title} on the App Store`}
                           className="mt-2 inline-flex items-center text-orange-600 hover:text-orange-700 font-medium"
                         >
                           Get it on the App Store
+                          <span className="sr-only">({app.title})</span>
                           <svg className="ml-1 h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7"></path>
                           </svg>
