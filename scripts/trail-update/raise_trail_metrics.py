@@ -1,0 +1,209 @@
+"""Raise trail metrics for activities that cross newly added trail.
+
+Scores every activity since --since whose stored polyline comes within 200 m of
+a new stretch (from find_new_trail.py), using the matcher's own code and the
+new trail data. Only ever *increases* distance_on_trail: the UPDATE is
+conditional, so a concurrent match can't be overwritten with a lower value.
+Then recomputes the affected leaderboard buckets. No Strava calls.
+
+Also lists activities that pass through the middle of a new stretch but don't
+gain: their stored route may be a coarse summary polyline. See
+docs/trail-rematch-runbook.md ("New trail only") for refreshing those from
+Strava.
+
+Dry run by default. Writes a baseline CSV (contains athlete data: keep it out
+of the repo) to --out before changing anything.
+
+Usage (needs boto3; AWS_PROFILE with rds-data + lambda:GetFunctionConfiguration):
+  python raise_trail_metrics.py --since 2026-10-15 --stretches OUT/new_stretches.geojson \
+      --old-main OUT/old_main.geojson --old-spurs OUT/old_spurs.geojson --out OUT [--apply]
+"""
+import argparse
+import csv
+import json
+import math
+import os
+import sys
+from collections import defaultdict
+from datetime import datetime, timezone
+
+import boto3
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path.insert(0, os.path.join(REPO, "backend"))
+sys.path.insert(0, os.path.join(REPO, "backend", "match_activity_trail"))
+from lambda_function import (decode_polyline, calculate_trail_intersection,  # noqa: E402
+                             TRAIL_TOLERANCE_METERS)
+import leaderboard_agg  # noqa: E402
+
+NEAR_M = 200        # generous, so coarse summary routes are still considered
+INTERIOR_M = 60     # "passes through the middle of a stretch"
+END_TRIM_M = 100    # ignore this much at each stretch end (junctions with old trail)
+MIN_GAIN_M = 1.0
+CELL = 0.002
+
+SELECT_SQL = """
+SELECT a.id, a.athlete_id, a.strava_activity_id, a.moving_time, a.start_date_local::text,
+       a.timezone, u.timezone, a.distance_on_trail, a.polyline
+  FROM activities a LEFT JOIN users u ON u.athlete_id = a.athlete_id
+ WHERE a.start_date >= CAST(:since AS TIMESTAMP)
+   AND a.polyline IS NOT NULL AND a.polyline <> '' AND a.id > :last
+ ORDER BY a.id LIMIT 100
+"""
+UPDATE_SQL = """
+UPDATE activities
+   SET distance_on_trail = :d, time_on_trail = :t, last_matched = NOW()
+ WHERE id = :id AND COALESCE(distance_on_trail, 0) < :d
+"""
+
+
+def dist_m(a, b):
+    """Distance in metres between two (lon, lat) points."""
+    x = math.radians(b[0] - a[0]) * math.cos(math.radians((a[1] + b[1]) / 2))
+    y = math.radians(b[1] - a[1])
+    return 6371000 * math.hypot(x, y)
+
+
+class Grid:
+    def __init__(self, pts):
+        self.cells = defaultdict(list)
+        for p in pts:
+            self.cells[(int(p[0] // CELL), int(p[1] // CELL))].append(p)
+
+    def nearest(self, pts):
+        best = 1e9
+        for p in pts:
+            cx, cy = int(p[0] // CELL), int(p[1] // CELL)
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for q in self.cells.get((cx + dx, cy + dy), ()):
+                        best = min(best, dist_m(p, q))
+        return best
+
+
+def load_trail(*paths):
+    """Trail segments as (lat, lon) lists, as load_trail_data_from_s3 builds them."""
+    segs = []
+    for p in paths:
+        for f in json.load(open(p))["features"]:
+            g = f["geometry"]
+            lines = [g["coordinates"]] if g["type"] == "LineString" else g["coordinates"]
+            segs += [[(c[1], c[0]) for c in l] for l in lines if len(l) >= 2]
+    return segs
+
+
+def val(cell):
+    if cell.get("isNull"):
+        return None
+    for k in ("longValue", "doubleValue", "stringValue", "booleanValue"):
+        if k in cell:
+            return cell[k]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--since", required=True, help="first activity date to consider (YYYY-MM-DD)")
+    ap.add_argument("--stretches", required=True, help="new_stretches.geojson from find_new_trail.py")
+    ap.add_argument("--main", default=os.path.join(REPO, "trail", "main.geojson"))
+    ap.add_argument("--spurs", default=os.path.join(REPO, "trail", "spurs.geojson"))
+    ap.add_argument("--old-main", required=True, help="previous main.geojson (e.g. git show HEAD~1:trail/main.geojson)")
+    ap.add_argument("--old-spurs", required=True, help="previous spurs.geojson")
+    ap.add_argument("--out", required=True, help="directory for the baseline CSV (outside the repo)")
+    ap.add_argument("--apply", action="store_true", help="write changes (default: dry run)")
+    args = ap.parse_args()
+
+    env = boto3.client("lambda").get_function_configuration(
+        FunctionName="rabbitmiles-match-activity-trail")["Environment"]["Variables"]
+    rds = boto3.client("rds-data")
+    db = dict(resourceArn=env["DB_CLUSTER_ARN"], secretArn=env["DB_SECRET_ARN"],
+              database=env.get("DB_NAME", "postgres"))
+
+    def exec_sql(sql, parameters=None):
+        return rds.execute_statement(sql=sql, parameters=parameters or [], **db)
+
+    trail = load_trail(args.main, args.spurs)
+    old_trail = load_trail(args.old_main, args.old_spurs)
+    stretches = [f["geometry"]["coordinates"] for f in json.load(open(args.stretches))["features"]]
+    near_grid = Grid([tuple(p) for s in stretches for p in s])
+    interior = []
+    for s in stretches:
+        along = [0.0]
+        for a, b in zip(s, s[1:]):
+            along.append(along[-1] + dist_m(a, b))
+        interior += [tuple(p) for p, d in zip(s, along) if END_TRIM_M < d < along[-1] - END_TRIM_M]
+    interior_grid = Grid(interior)
+
+    gains, detail_candidates, scanned, last = [], [], 0, 0
+    while True:
+        recs = exec_sql(SELECT_SQL, [{"name": "since", "value": {"stringValue": args.since}},
+                                     {"name": "last", "value": {"longValue": last}}])["records"]
+        if not recs:
+            break
+        for r in recs:
+            aid, ath, sid, mt, sdl, atz, utz, dot, poly = (val(c) for c in r)
+            last = aid
+            scanned += 1
+            pts = decode_polyline(poly)
+            lonlat = [(p[1], p[0]) for p in pts]
+            if len(pts) < 2 or near_grid.nearest(lonlat) > NEAR_M:
+                continue
+            d, ratio = calculate_trail_intersection(pts, trail, TRAIL_TOLERANCE_METERS)
+            cur = float(dot or 0)
+            if d - cur >= MIN_GAIN_M:
+                gains.append(dict(id=aid, athlete_id=ath, start_date_local=sdl,
+                                  activity_timezone=atz, user_timezone=utz,
+                                  old_dist=cur, new_dist=d, new_time=int((mt or 0) * ratio)))
+            elif interior_grid.nearest(lonlat) <= INTERIOR_M:
+                # Goes through a new stretch, yet the new trail adds nothing to
+                # this route's score: the stored polyline is probably too coarse.
+                d_old, _ = calculate_trail_intersection(pts, old_trail, TRAIL_TOLERANCE_METERS)
+                if d - d_old < MIN_GAIN_M:
+                    detail_candidates.append((aid, ath, sid))
+
+    print(f"scanned {scanned} activities since {args.since}; {len(gains)} gain "
+          f"{sum(g['new_dist'] - g['old_dist'] for g in gains) / 1609.34:.2f} mi "
+          f"across {len({g['athlete_id'] for g in gains})} athletes")
+    print(f"through a new stretch but no gain (Strava detail candidates): {len(detail_candidates)}")
+    for aid, ath, sid in detail_candidates:
+        print(f"  id {aid}: athlete_id {ath}, strava_activity_id {sid}")
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    path = os.path.join(args.out, f"baseline-{stamp}{'' if args.apply else '-dryrun'}.csv")
+    with open(path, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(gains[0]) if gains else ["id"])
+        w.writeheader()
+        w.writerows(gains)
+    print(f"baseline: {path}")
+    if not args.apply:
+        print("dry run: nothing written (pass --apply)")
+        return
+
+    updated = []
+    for g in gains:
+        n = exec_sql(UPDATE_SQL, [{"name": "d", "value": {"doubleValue": float(g["new_dist"])}},
+                                  {"name": "t", "value": {"longValue": g["new_time"]}},
+                                  {"name": "id", "value": {"longValue": g["id"]}}])["numberOfRecordsUpdated"]
+        if n == 1:
+            updated.append(g)
+    print(f"updated {len(updated)}; skipped {len(gains) - len(updated)} (already at or above)")
+
+    done, failed = set(), []
+    for g in updated:
+        key = (g["athlete_id"], (g["start_date_local"] or "")[:10])
+        if key in done or not g["start_date_local"]:
+            continue
+        done.add(key)
+        for attempt in range(3):
+            try:
+                leaderboard_agg.recompute_for_activity(
+                    exec_sql, g["athlete_id"], g["start_date_local"],
+                    user_timezone=g["user_timezone"], activity_timezone=g["activity_timezone"])
+                break
+            except Exception as e:  # transient Data API errors
+                if attempt == 2:
+                    failed.append((g["id"], str(e)))
+    print(f"leaderboard buckets recomputed for {len(done) - len(failed)} athlete-days; failed {failed}")
+
+
+if __name__ == "__main__":
+    main()

@@ -8,6 +8,98 @@ This runbook was written after the November 2026 re-match (tracked in
 [#338](https://github.com/timhibbard/rabbit-miles/issues/338)). Every step
 below has a reason that came from that run.
 
+**Start with [New trail only](#new-trail-only).** If greenvilleopenmap.info
+only *added* trail, that short path is all you need. The full re-match below is
+for trail that was removed or rerouted, and for matcher changes.
+
+## New trail only
+
+Use this when Mike Nice publishes an update to the SRT map that adds trail
+(a new section opening) without removing any. Nobody's trail miles can go down,
+so there's no need to re-match everything, pause the other matchers, or restore
+drops. Only activities that pass near the new trail can change. It takes about
+15 minutes, and no Strava calls unless step 4 finds candidates.
+
+Tools are in `scripts/trail-update/`. Work in a scratch directory **outside the
+repo** (the baseline CSV contains athlete data). `raise_trail_metrics.py` needs
+`boto3` (e.g. a venv) and `AWS_PROFILE=rabbitmiles`.
+
+### 1. Find what's new
+
+```bash
+W=$(mktemp -d)
+git show HEAD:trail/main.geojson  > $W/old_main.geojson
+git show HEAD:trail/spurs.geojson > $W/old_spurs.geojson
+curl -s -o trail/main.geojson  https://greenvilleopenmap.info/SwampRabbitWays.geojson
+curl -s -o trail/spurs.geojson https://greenvilleopenmap.info/SwampRabbitConnectors.geojson
+cp trail/main.geojson trail/spurs.geojson public/
+python3 scripts/trail-update/find_new_trail.py \
+  $W/old_main.geojson $W/old_spurs.geojson trail/main.geojson trail/spurs.geojson $W
+open $W/new-trail-map.html
+```
+
+Segments that were only redrawn (within the matcher's 25 m tolerance) don't
+count as new. Check the last line it prints: if **old trail no longer covered**
+is more than a few hundredths of a mile, trail was removed or rerouted. Stop
+and use the full re-match from [Before you start](#before-you-start).
+
+Pick `--since` for step 3: a little before people started using the new
+section, which is often weeks before it officially opened.
+
+### 2. Publish
+
+```bash
+aws lambda invoke --function-name rabbitmiles-update-trail-data \
+  --cli-binary-format raw-in-base64-out --payload '{}' $W/resp.json && cat $W/resp.json
+```
+
+The reported sizes should match `trail/*.geojson`. New activities match against
+the new data from here on, so publish before step 3.
+
+### 3. Raise affected activities
+
+```bash
+python scripts/trail-update/raise_trail_metrics.py --since 2026-10-15 \
+  --stretches $W/new_stretches.geojson \
+  --old-main $W/old_main.geojson --old-spurs $W/old_spurs.geojson --out $W
+# check the counts, then:
+python scripts/trail-update/raise_trail_metrics.py ... --apply
+```
+
+It scores activities within 200 m of a new stretch with the matcher's own code,
+writes only increases (`WHERE distance_on_trail < :new`, so a concurrent match
+can't be lowered), and recomputes their leaderboard buckets. Re-running it is
+safe; a second dry run should report 0.
+
+### 4. Strava detail only where it helps
+
+Some stored routes are Strava's coarse summary polyline. The script lists
+activities that go through the **middle** of a new stretch but gain nothing
+from it, as "Strava detail candidates". Only those are worth a Strava call. For
+each one, fetch the detailed route (one Strava read call; it replaces the stored
+polyline and leaves trail miles alone):
+
+```bash
+aws lambda invoke --function-name rabbitmiles-update-activities \
+  --cli-binary-format raw-in-base64-out \
+  --payload '{"body": "{\"athlete_id\": <athlete_id>, \"activity_id\": <strava_activity_id>}"}' $W/u.json
+```
+
+Then re-run step 3 with `--apply`. Usually the list is empty: in November 2026
+even routes with a point every 120 m picked up the full new section. The
+`rabbitmiles` IAM user needs `lambda:InvokeFunction` on
+`rabbitmiles-update-activities` for this step.
+
+### 5. Rebuild the leaderboard and commit
+
+Run [step 8](#8-rebuild-the-leaderboard), then open a PR with the refreshed
+`trail/` and `public/` copies (the frontend map draws `public/*.geojson`).
+
+**Nov 30, 2026 run** (data published Nov 27): 1.15 mi of new main trail
+(0.78 mi of the Green Line toward Millennium Blvd, 0.37 mi of the Textile
+Crescent Greenway near Easley Bridge Rd). Since Oct 15, 60 activities from 35
+athletes gained 59.2 mi; 0 lost; 0 Strava calls.
+
 ## Before you start
 
 **Names.** Deployed Lambda names are not the folder names:
