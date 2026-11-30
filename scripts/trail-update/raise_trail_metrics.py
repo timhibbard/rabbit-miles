@@ -17,6 +17,7 @@ of the repo) to --out before changing anything.
 Usage (needs boto3; AWS_PROFILE with rds-data + lambda:GetFunctionConfiguration):
   python raise_trail_metrics.py --since 2026-10-15 --stretches OUT/new_stretches.geojson \
       --old-main OUT/old_main.geojson --old-spurs OUT/old_spurs.geojson --out OUT [--apply]
+  python raise_trail_metrics.py --recompute-from OUT/baseline-<stamp>.csv   # repair an interrupted run
 """
 import argparse
 import csv
@@ -102,15 +103,22 @@ def val(cell):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--since", required=True, help="first activity date to consider (YYYY-MM-DD)")
-    ap.add_argument("--stretches", required=True, help="new_stretches.geojson from find_new_trail.py")
+    ap.add_argument("--since", help="first activity date to consider (YYYY-MM-DD)")
+    ap.add_argument("--stretches", help="new_stretches.geojson from find_new_trail.py")
     ap.add_argument("--main", default=os.path.join(REPO, "trail", "main.geojson"))
     ap.add_argument("--spurs", default=os.path.join(REPO, "trail", "spurs.geojson"))
-    ap.add_argument("--old-main", required=True, help="previous main.geojson (e.g. git show HEAD~1:trail/main.geojson)")
-    ap.add_argument("--old-spurs", required=True, help="previous spurs.geojson")
-    ap.add_argument("--out", required=True, help="directory for the baseline CSV (outside the repo)")
+    ap.add_argument("--old-main", help="previous main.geojson (e.g. git show HEAD~1:trail/main.geojson)")
+    ap.add_argument("--old-spurs", help="previous spurs.geojson")
+    ap.add_argument("--out", help="directory for the baseline CSV (outside the repo)")
     ap.add_argument("--apply", action="store_true", help="write changes (default: dry run)")
+    ap.add_argument("--recompute-from", metavar="CSV",
+                    help="only recompute leaderboard buckets for every row of a baseline CSV "
+                         "from an earlier --apply run (repairs an interrupted run); changes no activities")
     args = ap.parse_args()
+    if not args.recompute_from:
+        missing = [o for o in ("since", "stretches", "old_main", "old_spurs", "out") if not getattr(args, o)]
+        if missing:
+            ap.error("required: " + ", ".join("--" + o.replace("_", "-") for o in missing))
 
     env = boto3.client("lambda").get_function_configuration(
         FunctionName="rabbitmiles-match-activity-trail")["Environment"]["Variables"]
@@ -120,6 +128,15 @@ def main():
 
     def exec_sql(sql, parameters=None):
         return rds.execute_statement(sql=sql, parameters=parameters or [], **db)
+
+    if args.recompute_from:
+        with open(args.recompute_from, newline="") as fh:
+            rows = [r for r in csv.DictReader(fh) if r.get("athlete_id")]
+        for r in rows:
+            r["athlete_id"] = int(r["athlete_id"])
+            r["user_timezone"] = r["user_timezone"] or None
+            r["activity_timezone"] = r["activity_timezone"] or None
+        sys.exit(recompute_buckets(exec_sql, rows, args.recompute_from))
 
     trail = load_trail(args.main, args.spurs)
     old_trail = load_trail(args.old_main, args.old_spurs)
@@ -182,17 +199,31 @@ def main():
         print("dry run: nothing written (pass --apply)")
         return
 
-    updated = []
+    # The baseline CSV above is the record of pending bucket work: if anything
+    # below fails, --recompute-from replays it (re-running the full scan would
+    # skip activities whose distance was already raised).
+    updated, update_error = [], None
     for g in gains:
-        n = exec_sql(UPDATE_SQL, [{"name": "d", "value": {"doubleValue": float(g["new_dist"])}},
-                                  {"name": "t", "value": {"longValue": g["new_time"]}},
-                                  {"name": "id", "value": {"longValue": g["id"]}}])["numberOfRecordsUpdated"]
+        try:
+            n = exec_sql(UPDATE_SQL, [{"name": "d", "value": {"doubleValue": float(g["new_dist"])}},
+                                      {"name": "t", "value": {"longValue": g["new_time"]}},
+                                      {"name": "id", "value": {"longValue": g["id"]}}])["numberOfRecordsUpdated"]
+        except Exception as e:
+            update_error = f"UPDATE failed at activity {g['id']}: {e}"
+            break
         if n == 1:
             updated.append(g)
-    print(f"updated {len(updated)}; skipped {len(gains) - len(updated)} (already at or above)")
+    print(f"updated {len(updated)}; skipped {len(gains) - len(updated)}")
+    if update_error:
+        print(update_error)
+    rc = recompute_buckets(exec_sql, updated, path)
+    sys.exit(1 if update_error else rc)
 
+
+def recompute_buckets(exec_sql, rows, baseline_path):
+    """Recompute leaderboard buckets for rows; return a process exit code."""
     done, failed = set(), []
-    for g in updated:
+    for g in rows:
         key = (g["athlete_id"], (g["start_date_local"] or "")[:10])
         if key in done or not g["start_date_local"]:
             continue
@@ -211,7 +242,13 @@ def main():
                 error = str(e)
         if error:
             failed.append((g["id"], error))
-    print(f"leaderboard buckets recomputed for {len(done) - len(failed)} athlete-days; failed {failed}")
+    print(f"leaderboard buckets recomputed for {len(done) - len(failed)} athlete-days; failed {len(failed)}")
+    for aid, err in failed:
+        print(f"  activity {aid}: {err}")
+    if failed:
+        print(f"REPAIR NEEDED: re-run with --recompute-from {baseline_path}")
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

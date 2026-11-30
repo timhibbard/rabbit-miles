@@ -71,6 +71,15 @@ writes only increases (`WHERE distance_on_trail < :new`, so a concurrent match
 can't be lowered), and recomputes their leaderboard buckets. Re-running it is
 safe; a second dry run should report 0.
 
+If `--apply` exits nonzero, an update or a bucket recompute failed. Re-running
+the scan won't fix that: the activities already raised no longer gain, so it
+skips them. Replay the bucket work from the baseline CSV it wrote before
+changing anything, until it exits 0:
+
+```bash
+python scripts/trail-update/raise_trail_metrics.py --recompute-from $W/baseline-<stamp>.csv
+```
+
 ### 4. Strava detail only where it helps
 
 Some stored routes are Strava's coarse summary polyline. The script lists
