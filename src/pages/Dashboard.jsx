@@ -10,7 +10,36 @@ const METERS_TO_MILES = 1609.34;
 const ACTIVITY_POLL_INTERVAL = 30000; // Poll every 30 seconds
 const INITIAL_ACTIVITIES_TO_SHOW = 15; // Initial number of activities to display
 const ACTIVITIES_INCREMENT = 15; // Number of activities to load when scrolling
-const MAX_ACTIVITIES_FOR_STATS = 1000; // Maximum activities to fetch for stats calculation
+const ACTIVITIES_PAGE_SIZE = 1000; // Page size when loading the full activity history
+const MAX_ACTIVITY_PAGES = 50; // Safety stop for the paging loop (50,000 activities)
+const POLL_PAGE_SIZE = 100; // Newest activities re-fetched on each background poll
+
+// Load every activity for the signed-in user, one page at a time.
+// The stat cards and the activity list are computed from this full list,
+// so stopping early would silently undercount totals.
+async function fetchEveryActivity() {
+  const all = [];
+  for (let page = 0; page < MAX_ACTIVITY_PAGES; page++) {
+    const result = await fetchActivities(ACTIVITIES_PAGE_SIZE, page * ACTIVITIES_PAGE_SIZE);
+    if (!result.success) return result;
+    const batch = result.data.activities || [];
+    all.push(...batch);
+    if (batch.length < ACTIVITIES_PAGE_SIZE) break;
+  }
+  return { success: true, activities: all };
+}
+
+// Merge the newest page from a background poll into the full list.
+// Everything the newest page covers (by start_date) is replaced, so new,
+// updated, and deleted recent activities are all picked up; older
+// activities are kept as they were.
+function mergeNewestActivities(existing, newest) {
+  if (newest.length < POLL_PAGE_SIZE) return newest; // The page holds every activity
+  const oldest = newest[newest.length - 1].start_date || '';
+  const newestIds = new Set(newest.map((a) => a.id));
+  const older = existing.filter((a) => !newestIds.has(a.id) && (a.start_date || '') <= oldest);
+  return [...newest, ...older];
+}
 
 // Helper component for period stat card with projections
 function PeriodStatCard({ title, periodKey, currentMiles, currentTime, periodSummary, formatTime }) {
@@ -118,6 +147,7 @@ function Dashboard() {
   const [displayCount, setDisplayCount] = useState(INITIAL_ACTIVITIES_TO_SHOW);
   const pollingIntervalRef = useRef(null);
   const isLoadingRef = useRef(false);
+  const hasFullHistoryRef = useRef(false); // True once every activity has been loaded
   const loadMoreTriggerRef = useRef(null);
   const navigate = useNavigate();
 
@@ -267,18 +297,34 @@ function Dashboard() {
       setActivitiesState({ loading: true, activities: [], error: null });
     }
     
-    // Fetch all activities (increase limit to get all for stats calculation)
-    const result = await fetchActivities(MAX_ACTIVITIES_FOR_STATS, 0);
-    
+    // Initial and manual loads fetch the full history. Background polls only
+    // re-fetch the newest page and merge it in, so heavy users don't download
+    // thousands of activities every 30 seconds.
+    // Until the full history has loaded once, polls do a full load too, so a
+    // failed first load never leaves the cards showing a partial total.
+    const pollOnly = silent && hasFullHistoryRef.current;
+    const result = pollOnly
+      ? await fetchActivities(POLL_PAGE_SIZE, 0)
+      : await fetchEveryActivity();
+
     isLoadingRef.current = false;
-    
+
     if (result.success) {
-      const activities = result.data.activities || [];
-      setActivitiesState({
-        loading: false,
-        activities,
-        error: null,
-      });
+      if (pollOnly) {
+        const newest = result.data.activities || [];
+        setActivitiesState((prev) => ({
+          loading: false,
+          activities: mergeNewestActivities(prev.activities, newest),
+          error: null,
+        }));
+      } else {
+        hasFullHistoryRef.current = true;
+        setActivitiesState({
+          loading: false,
+          activities: result.activities,
+          error: null,
+        });
+      }
       // Stats will be calculated automatically via useMemo
       // Also reload period summary to update projections with new activities
       loadPeriodSummary(silent);
