@@ -16,9 +16,14 @@ Each period includes:
 
 Projection formula: projected = (current / elapsed_days) * total_days
 Where elapsed_days includes current day and is at least 1.
+
+Optional query parameter `types` (comma-separated, e.g. "Ride,Run,Walk")
+limits every total to those activity types, matching the dashboard filter.
+Without it, every type is counted.
 """
 
 import os
+import re
 import json
 import base64
 import hmac
@@ -215,33 +220,74 @@ def get_period_boundaries(now):
     return periods
 
 
-def aggregate_distance(athlete_id, start_date, end_date):
+MAX_ACTIVITY_TYPES = 20
+ACTIVITY_TYPE_PATTERN = re.compile(r"^[A-Za-z]{1,40}$")
+
+
+def parse_activity_types(event):
+    """
+    Read the optional `types` query parameter (comma-separated Strava activity
+    types, e.g. "Ride,Run,Walk") so projections match the dashboard filter.
+
+    Returns:
+    - None if the parameter is absent (sum every type, the original behavior)
+    - a list of valid type names otherwise; an empty list means nothing is
+      selected, so every total is zero
+    """
+    qs = event.get("queryStringParameters") or {}
+    if "types" not in qs:
+        return None
+    raw = qs.get("types") or ""
+    types = []
+    for t in raw.split(","):
+        t = t.strip()
+        if t and ACTIVITY_TYPE_PATTERN.match(t) and t not in types:
+            types.append(t)
+    return types[:MAX_ACTIVITY_TYPES]
+
+
+def aggregate_distance(athlete_id, start_date, end_date, activity_types=None):
     """
     Aggregate distance_on_trail for the given period.
-    
+
     Uses start_date_local field to match Dashboard.jsx behavior.
+    If activity_types is a list, only those types are counted.
     Returns distance in meters.
     """
+    if activity_types is not None and not activity_types:
+        return 0.0
+
     # Format dates as ISO strings for SQL comparison
     start_str = start_date.strftime("%Y-%m-%d %H:%M:%S")
     end_str = end_date.strftime("%Y-%m-%d %H:%M:%S")
-    
-    print(f"    Querying with athlete_id={athlete_id}, start={start_str}, end={end_str}")
-    
-    sql = """
+
+    print(f"    Querying with athlete_id={athlete_id}, start={start_str}, end={end_str}, types={activity_types}")
+
+    type_clause = ""
+    type_params = []
+    if activity_types:
+        names = [f":type{i}" for i in range(len(activity_types))]
+        type_clause = f"AND type IN ({', '.join(names)})"
+        type_params = [
+            {"name": f"type{i}", "value": {"stringValue": t}}
+            for i, t in enumerate(activity_types)
+        ]
+
+    sql = f"""
         SELECT COALESCE(SUM(distance_on_trail), 0) as total_distance
         FROM activities
         WHERE athlete_id = :athlete_id
           AND start_date_local >= :start_date::timestamp
           AND start_date_local <= :end_date::timestamp
           AND distance_on_trail IS NOT NULL
+          {type_clause}
     """
-    
+
     parameters = [
         {"name": "athlete_id", "value": {"longValue": athlete_id}},
         {"name": "start_date", "value": {"stringValue": start_str}},
         {"name": "end_date", "value": {"stringValue": end_str}}
-    ]
+    ] + type_params
     
     print(f"    Executing SQL: {sql.strip()}")
     print(f"    With parameters: athlete_id={athlete_id}, start_date='{start_str}', end_date='{end_str}'")
@@ -477,6 +523,10 @@ def handler(event, context):
         
         # Calculate period boundaries
         periods = get_period_boundaries(now)
+
+        # Optional activity type filter (matches the dashboard's Bike/Foot toggle)
+        activity_types = parse_activity_types(event)
+        print(f"Activity type filter: {activity_types if activity_types is not None else 'all types'}")
         
         # Build response
         response_data = {}
@@ -491,7 +541,8 @@ def handler(event, context):
             current_distance_meters = aggregate_distance(
                 athlete_id,
                 period_info['start'],
-                period_info['end']
+                period_info['end'],
+                activity_types
             )
             current_distance_miles = current_distance_meters / METERS_TO_MILES
             
@@ -501,7 +552,8 @@ def handler(event, context):
             previous_distance_meters = aggregate_distance(
                 athlete_id,
                 period_info['prev_start'],
-                period_info['prev_end']
+                period_info['prev_end'],
+                activity_types
             )
             previous_distance_miles = previous_distance_meters / METERS_TO_MILES if previous_distance_meters > 0 else None
             

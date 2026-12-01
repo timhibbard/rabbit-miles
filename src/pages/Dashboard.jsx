@@ -148,6 +148,9 @@ function Dashboard() {
   const pollingIntervalRef = useRef(null);
   const isLoadingRef = useRef(false);
   const hasFullHistoryRef = useRef(false); // True once every activity has been loaded
+  // Read by loadPeriodSummary so it stays stable (it feeds polling and the auth effect)
+  const selectedTypesRef = useRef(selectedTypes);
+  const periodSummaryRequestRef = useRef(0); // Drops responses from superseded requests
   const loadMoreTriggerRef = useRef(null);
   const navigate = useNavigate();
 
@@ -261,8 +264,19 @@ function Dashboard() {
       setPeriodSummary({ loading: true, data: null, error: null });
     }
     
-    const result = await fetchPeriodSummary();
-    
+    const requestId = ++periodSummaryRequestRef.current;
+
+    // Nothing selected: the cards read 0, so there is nothing to project
+    if (selectedTypesRef.current.length === 0) {
+      setPeriodSummary({ loading: false, data: null, error: null });
+      return;
+    }
+
+    const result = await fetchPeriodSummary(selectedTypesRef.current);
+
+    // A newer request (e.g. after a filter toggle) has started; ignore this one
+    if (requestId !== periodSummaryRequestRef.current) return;
+
     if (result.success) {
       setPeriodSummary({
         loading: false,
@@ -345,27 +359,25 @@ function Dashboard() {
 
   // Toggle activity type filter (Bike or Foot)
   const toggleActivityType = useCallback((type) => {
+    let next = selectedTypes;
     if (type === 'Bike') {
-      if (selectedTypes.includes('Ride')) {
-        // Remove bike
-        setSelectedTypes(prev => prev.filter(t => t !== 'Ride'));
-      } else {
-        // Add bike
-        setSelectedTypes(prev => [...prev, 'Ride']);
-      }
+      next = selectedTypes.includes('Ride')
+        ? selectedTypes.filter(t => t !== 'Ride') // Remove bike
+        : [...selectedTypes, 'Ride']; // Add bike
     } else if (type === 'Foot') {
-      if (selectedTypes.includes('Run') || selectedTypes.includes('Walk')) {
-        // Remove foot activities
-        setSelectedTypes(prev => prev.filter(t => t !== 'Run' && t !== 'Walk'));
-      } else {
-        // Add foot activities
-        setSelectedTypes(prev => [...prev, 'Run', 'Walk']);
-      }
+      next = selectedTypes.includes('Run') || selectedTypes.includes('Walk')
+        ? selectedTypes.filter(t => t !== 'Run' && t !== 'Walk') // Remove foot activities
+        : [...selectedTypes, 'Run', 'Walk']; // Add foot activities
     }
-    
+    setSelectedTypes(next);
+
+    // Reload projections for the new filter so they match the cards
+    selectedTypesRef.current = next;
+    loadPeriodSummary(false);
+
     // Reset to initial display count after filter changes
     setDisplayCount(INITIAL_ACTIVITIES_TO_SHOW);
-  }, [selectedTypes]);
+  }, [selectedTypes, loadPeriodSummary]);
 
   // Refresh activities from Strava
   const handleRefreshActivities = async () => {

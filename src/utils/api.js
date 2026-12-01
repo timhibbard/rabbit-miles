@@ -424,10 +424,13 @@ export const refreshProfilePictures = async () => {
 };
 
 // Fetch period summary with projections
-export const fetchPeriodSummary = async () => {
+// activityTypes: Strava types to include (e.g. ['Ride', 'Run', 'Walk']) so
+// projections match the dashboard filter. Omit to include every type.
+export const fetchPeriodSummary = async (activityTypes) => {
   try {
     debug.log('Calling /stats/period_summary endpoint...');
-    const response = await api.get('/stats/period_summary');
+    const params = activityTypes ? { types: activityTypes.join(',') } : {};
+    const response = await api.get('/stats/period_summary', { params });
     debug.log('/stats/period_summary response received:', response.data);
     return { success: true, data: response.data };
   } catch (error) {
