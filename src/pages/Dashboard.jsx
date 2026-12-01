@@ -19,12 +19,24 @@ const POLL_PAGE_SIZE = 100; // Newest activities re-fetched on each background p
 // so stopping early would silently undercount totals.
 async function fetchEveryActivity() {
   const all = [];
+  const seen = new Set();
+  let cursor = null;
   for (let page = 0; page < MAX_ACTIVITY_PAGES; page++) {
-    const result = await fetchActivities(ACTIVITIES_PAGE_SIZE, page * ACTIVITIES_PAGE_SIZE);
+    // The cursor (last row of the previous page) keeps pages consistent if
+    // activities change mid-load. The offset is sent too so an API without
+    // cursor support still pages correctly; one with it ignores the offset.
+    const result = await fetchActivities(ACTIVITIES_PAGE_SIZE, page * ACTIVITIES_PAGE_SIZE, cursor);
     if (!result.success) return result;
     const batch = result.data.activities || [];
-    all.push(...batch);
+    for (const activity of batch) {
+      if (!seen.has(activity.id)) {
+        seen.add(activity.id);
+        all.push(activity);
+      }
+    }
     if (batch.length < ACTIVITIES_PAGE_SIZE) return { success: true, activities: all };
+    const last = batch[batch.length - 1];
+    cursor = { beforeId: last.id, beforeStartDate: last.start_date };
   }
   // Every page was full, so there may be more: report it rather than show
   // totals computed from a truncated history
@@ -41,13 +53,19 @@ async function fetchEveryActivity() {
 function mergeNewestActivities(existing, newest) {
   if (newest.length < POLL_PAGE_SIZE) return newest; // The page holds every activity
   const newestIds = new Set(newest.map((a) => a.id));
-  const oldest = newest[newest.length - 1].start_date;
-  if (!oldest) {
+  const boundary = newest[newest.length - 1];
+  if (!boundary.start_date) {
     // No date to mark where the page ends, so trimming could drop history.
     // Update and add by id only; deletions are picked up on the next full load.
     return [...newest, ...existing.filter((a) => !newestIds.has(a.id))];
   }
-  const older = existing.filter((a) => !newestIds.has(a.id) && (a.start_date || '') <= oldest);
+  // Keep only rows after the page's last row in the API's sort order
+  // (start_date DESC, then id DESC; undated rows come last)
+  const isAfterBoundary = (a) =>
+    !a.start_date ||
+    a.start_date < boundary.start_date ||
+    (a.start_date === boundary.start_date && a.id < boundary.id);
+  const older = existing.filter((a) => !newestIds.has(a.id) && isAfterBoundary(a));
   return [...newest, ...older];
 }
 

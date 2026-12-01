@@ -105,12 +105,18 @@ export const fetchMe = async () => {
 };
 
 // Fetch activities for the authenticated user
-export const fetchActivities = async (limit = 10, offset = 0) => {
+// cursor (optional): { beforeId, beforeStartDate } from the last activity of
+// the previous page. The API then returns the rows after it, which stays
+// correct even if activities are added or deleted between requests.
+export const fetchActivities = async (limit = 10, offset = 0, cursor = null) => {
   try {
     debug.log(`Calling /activities endpoint (limit=${limit}, offset=${offset})...`);
-    const response = await api.get('/activities', {
-      params: { limit, offset },
-    });
+    const params = { limit, offset };
+    if (cursor) {
+      params.before_id = cursor.beforeId;
+      if (cursor.beforeStartDate) params.before_start_date = cursor.beforeStartDate;
+    }
+    const response = await api.get('/activities', { params });
     debug.log('/activities response received:', response.data);
     return { success: true, data: response.data };
   } catch (error) {
