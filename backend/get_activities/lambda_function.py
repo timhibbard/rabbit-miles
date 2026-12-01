@@ -173,7 +173,9 @@ def handler(event, context):
             time_on_trail, distance_on_trail, athlete_count
         FROM activities
         WHERE athlete_id = :aid
-        ORDER BY start_date DESC
+        -- id breaks ties so LIMIT/OFFSET pages never skip or repeat a row;
+        -- NULLS LAST keeps undated rows from landing mid-history
+        ORDER BY start_date DESC NULLS LAST, id DESC
         LIMIT :limit OFFSET :offset
         """
         

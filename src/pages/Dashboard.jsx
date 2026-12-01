@@ -24,9 +24,14 @@ async function fetchEveryActivity() {
     if (!result.success) return result;
     const batch = result.data.activities || [];
     all.push(...batch);
-    if (batch.length < ACTIVITIES_PAGE_SIZE) break;
+    if (batch.length < ACTIVITIES_PAGE_SIZE) return { success: true, activities: all };
   }
-  return { success: true, activities: all };
+  // Every page was full, so there may be more: report it rather than show
+  // totals computed from a truncated history
+  return {
+    success: false,
+    error: `Too many activities to load (more than ${(MAX_ACTIVITY_PAGES * ACTIVITIES_PAGE_SIZE).toLocaleString()}).`,
+  };
 }
 
 // Merge the newest page from a background poll into the full list.
@@ -35,8 +40,13 @@ async function fetchEveryActivity() {
 // activities are kept as they were.
 function mergeNewestActivities(existing, newest) {
   if (newest.length < POLL_PAGE_SIZE) return newest; // The page holds every activity
-  const oldest = newest[newest.length - 1].start_date || '';
   const newestIds = new Set(newest.map((a) => a.id));
+  const oldest = newest[newest.length - 1].start_date;
+  if (!oldest) {
+    // No date to mark where the page ends, so trimming could drop history.
+    // Update and add by id only; deletions are picked up on the next full load.
+    return [...newest, ...existing.filter((a) => !newestIds.has(a.id))];
+  }
   const older = existing.filter((a) => !newestIds.has(a.id) && (a.start_date || '') <= oldest);
   return [...newest, ...older];
 }
@@ -317,6 +327,9 @@ function Dashboard() {
     // Until the full history has loaded once, polls do a full load too, so a
     // failed first load never leaves the cards showing a partial total.
     const pollOnly = silent && hasFullHistoryRef.current;
+    // A full load replaces the list, so until it succeeds the list can't be
+    // trusted as complete; a failure here sends the next poll back to a full load
+    if (!pollOnly) hasFullHistoryRef.current = false;
     const result = pollOnly
       ? await fetchActivities(POLL_PAGE_SIZE, 0)
       : await fetchEveryActivity();
