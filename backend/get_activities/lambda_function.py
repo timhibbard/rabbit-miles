@@ -11,6 +11,7 @@ import json
 import base64
 import hmac
 import hashlib
+from datetime import datetime
 from urllib.parse import urlparse
 import boto3
 
@@ -164,24 +165,58 @@ def handler(event, context):
         # Most users will have < 1000 activities, but power users may have more
         if limit > 10000:
             limit = 10000
-        
+
+        # Optional keyset cursor: return rows after (before_start_date, before_id)
+        # in the sort order below. Unlike OFFSET, it can't skip or repeat rows
+        # when activities are added or deleted between page requests. When a
+        # cursor is given, offset is ignored. A cursor with before_id but no
+        # before_start_date points into the undated rows at the end.
+        cursor_clause = ""
+        cursor_params = []
+        if qs.get("before_id"):
+            try:
+                before_id = int(qs["before_id"])
+                before_start = qs.get("before_start_date") or None
+                if before_start is not None:
+                    before_start = datetime.fromisoformat(before_start).strftime("%Y-%m-%d %H:%M:%S.%f")
+            except (ValueError, TypeError):
+                return {
+                    "statusCode": 400,
+                    "headers": cors_headers,
+                    "body": json.dumps({"error": "invalid cursor"})
+                }
+            cursor_params.append({"name": "before_id", "value": {"longValue": before_id}})
+            if before_start is None:
+                cursor_clause = "AND start_date IS NULL AND id < :before_id"
+            else:
+                cursor_clause = """AND (
+                    start_date < :before_start::timestamp
+                    OR (start_date = :before_start::timestamp AND id < :before_id)
+                    OR start_date IS NULL
+                )"""
+                cursor_params.append({"name": "before_start", "value": {"stringValue": before_start}})
+            offset = 0
+
         # Fetch activities for the authenticated user
-        sql = """
-        SELECT 
+        sql = f"""
+        SELECT
             id, strava_activity_id, name, distance, moving_time, elapsed_time,
             total_elevation_gain, type, start_date, start_date_local, timezone,
             time_on_trail, distance_on_trail, athlete_count
         FROM activities
         WHERE athlete_id = :aid
-        ORDER BY start_date DESC
+        {cursor_clause}
+        -- id breaks ties so pages never skip or repeat a row;
+        -- NULLS LAST keeps undated rows from landing mid-history
+        ORDER BY start_date DESC NULLS LAST, id DESC
         LIMIT :limit OFFSET :offset
         """
-        
+
         params = [
             {"name": "aid", "value": {"longValue": aid}},
             {"name": "limit", "value": {"longValue": limit}},
             {"name": "offset", "value": {"longValue": offset}},
-        ]
+        ] + cursor_params
         
         result = _exec_sql(sql, params)
         records = result.get("records", [])
